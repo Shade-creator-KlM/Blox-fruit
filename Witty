@@ -1,0 +1,400 @@
+-- Blox Fruits | Safe Gift Box Tween + Auto Chain
+-- Folder: workspace.ChristmasGiftBoxes
+-- + speed slider + fixed stop
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local CoreGui = (gethui and gethui()) or game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Config
+local TWEEN_SPEED = 180
+local OFFSET = Vector3.new(0, 4, 0)
+local AUTO_DELAY = 0.65
+local FOLDER_NAME = "ChristmasGiftBoxes"
+
+-- State
+local giftList = {}
+local currentIndex = 1
+local isTweening = false
+local autoMode = false
+local stopFlag = false
+local currentTween = nil
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    Character = char
+    HumanoidRootPart = char:WaitForChild("HumanoidRootPart")
+end)
+
+local function getRoot()
+    if not Character or not Character.Parent then
+        Character = LocalPlayer.Character
+        if Character then
+            HumanoidRootPart = Character:FindFirstChild("HumanoidRootPart")
+        end
+    end
+    return HumanoidRootPart
+end
+
+local function getGiftFolder()
+    local folder = workspace:FindFirstChild(FOLDER_NAME)
+    if not folder then
+        folder = workspace:FindFirstChild("ChristmasGiftBoxes")
+            or workspace:FindFirstChild("GiftBoxes")
+            or workspace:FindFirstChild("ChristmasGifts")
+    end
+    return folder
+end
+
+local function collectGifts()
+    giftList = {}
+    local folder = getGiftFolder()
+    if not folder then
+        warn("[GiftTween] Folder not found:", FOLDER_NAME)
+        return
+    end
+
+    for _, obj in ipairs(folder:GetDescendants()) do
+        if obj:IsA("BasePart") or obj:IsA("Model") then
+            local part = obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")) or obj
+            if part and part:IsA("BasePart") then
+                if part.Size.Magnitude > 1.5 then
+                    table.insert(giftList, {
+                        part = part,
+                        model = obj:IsA("Model") and obj or part.Parent,
+                        pos = part.Position
+                    })
+                end
+            end
+        end
+    end
+
+    local root = getRoot()
+    if root then
+        table.sort(giftList, function(a, b)
+            return (a.pos - root.Position).Magnitude < (b.pos - root.Position).Magnitude
+        end)
+    end
+
+    currentIndex = 1
+    print("[GiftTween] Found", #giftList, "gift boxes")
+end
+
+local function safeTweenTo(targetPos)
+    local root = getRoot()
+    if not root or isTweening then return false end
+
+    isTweening = true
+    stopFlag = false
+
+    local distance = (root.Position - targetPos).Magnitude
+    local time = math.clamp(distance / math.max(TWEEN_SPEED, 40), 0.35, 8)
+
+    local oldCollision = {}
+    for _, part in ipairs(Character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            oldCollision[part] = part.CanCollide
+            part.CanCollide = false
+        end
+    end
+
+    local goal = {CFrame = CFrame.new(targetPos + OFFSET)}
+    local tweenInfo = TweenInfo.new(time, Enum.EasingStyle.Linear)
+    local tween = TweenService:Create(root, tweenInfo, goal)
+    currentTween = tween
+
+    tween:Play()
+
+    local completed = false
+    tween.Completed:Connect(function()
+        completed = true
+    end)
+
+    local start = tick()
+    while not completed and not stopFlag and (tick() - start) < (time + 1) do
+        RunService.Heartbeat:Wait()
+        if not root or not root.Parent then break end
+    end
+
+    if stopFlag and currentTween then
+        currentTween:Cancel()
+    end
+
+    for part, can in pairs(oldCollision) do
+        if part and part.Parent then
+            part.CanCollide = can
+        end
+    end
+
+    currentTween = nil
+    isTweening = false
+    return completed and not stopFlag
+end
+
+local function goToNext()
+    if #giftList == 0 then
+        collectGifts()
+        if #giftList == 0 then return end
+    end
+
+    if currentIndex > #giftList then
+        currentIndex = 1
+        collectGifts()
+        if #giftList == 0 then return end
+    end
+
+    local entry = giftList[currentIndex]
+    if not entry or not entry.part or not entry.part.Parent then
+        table.remove(giftList, currentIndex)
+        return goToNext()
+    end
+
+    local target = entry.part.Position
+    local ok = safeTweenTo(target)
+    currentIndex = currentIndex + 1
+
+    if ok and autoMode and not stopFlag then
+        task.wait(AUTO_DELAY)
+        if autoMode and not stopFlag then
+            goToNext()
+        end
+    end
+end
+
+-- ===================== GUI =====================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "GiftBoxTween"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = CoreGui
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 260, 0, 255)
+Main.Position = UDim2.new(0.5, -130, 0.35, 0)
+Main.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 8)
+Corner.Parent = Main
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 32)
+Header.BackgroundColor3 = Color3.fromRGB(180, 30, 40)
+Header.BorderSizePixel = 0
+Header.Parent = Main
+
+local HeaderCorner = Instance.new("UICorner")
+HeaderCorner.CornerRadius = UDim.new(0, 8)
+HeaderCorner.Parent = Header
+
+local HeaderFix = Instance.new("Frame")
+HeaderFix.Size = UDim2.new(1, 0, 0, 12)
+HeaderFix.Position = UDim2.new(0, 0, 1, -12)
+HeaderFix.BackgroundColor3 = Color3.fromRGB(180, 30, 40)
+HeaderFix.BorderSizePixel = 0
+HeaderFix.Parent = Header
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -40, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Gift Box Tween"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 14
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 28, 0, 28)
+CloseBtn.Position = UDim2.new(1, -30, 0, 2)
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 220, 220)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 20
+CloseBtn.Parent = Header
+CloseBtn.MouseButton1Click:Connect(function()
+    stopFlag = true
+    autoMode = false
+    if currentTween then
+        currentTween:Cancel()
+    end
+    ScreenGui:Destroy()
+end)
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -16, 1, -44)
+Content.Position = UDim2.new(0, 8, 0, 38)
+Content.BackgroundTransparency = 1
+Content.Parent = Main
+
+local function makeButton(text, y, color)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 32)
+    btn.Position = UDim2.new(0, 0, 0, y)
+    btn.BackgroundColor3 = color or Color3.fromRGB(35, 35, 42)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(240, 240, 245)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 13
+    btn.Parent = Content
+
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+
+    return btn
+end
+
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, 0, 0, 20)
+StatusLabel.Position = UDim2.new(0, 0, 0, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Ready • 0 boxes"
+StatusLabel.TextColor3 = Color3.fromRGB(180, 180, 190)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+StatusLabel.Parent = Content
+
+-- Speed slider
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Size = UDim2.new(1, 0, 0, 16)
+SpeedLabel.Position = UDim2.new(0, 0, 0, 22)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Text = "Speed: " .. TWEEN_SPEED
+SpeedLabel.TextColor3 = Color3.fromRGB(200, 200, 210)
+SpeedLabel.Font = Enum.Font.Gotham
+SpeedLabel.TextSize = 12
+SpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+SpeedLabel.Parent = Content
+
+local SliderBg = Instance.new("Frame")
+SliderBg.Size = UDim2.new(1, 0, 0, 14)
+SliderBg.Position = UDim2.new(0, 0, 0, 40)
+SliderBg.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+SliderBg.BorderSizePixel = 0
+SliderBg.Parent = Content
+
+local SliderCorner = Instance.new("UICorner")
+SliderCorner.CornerRadius = UDim.new(0, 4)
+SliderCorner.Parent = SliderBg
+
+local SliderFill = Instance.new("Frame")
+SliderFill.Size = UDim2.new(0.4, 0, 1, 0)
+SliderFill.BackgroundColor3 = Color3.fromRGB(180, 30, 40)
+SliderFill.BorderSizePixel = 0
+SliderFill.Parent = SliderBg
+
+local FillCorner = Instance.new("UICorner")
+FillCorner.CornerRadius = UDim.new(0, 4)
+FillCorner.Parent = SliderFill
+
+local SliderBtn = Instance.new("TextButton")
+SliderBtn.Size = UDim2.new(1, 0, 1, 0)
+SliderBtn.BackgroundTransparency = 1
+SliderBtn.Text = ""
+SliderBtn.Parent = SliderBg
+
+local dragging = false
+local MIN_SPEED = 50
+local MAX_SPEED = 400
+
+local function setSpeed(x)
+    local rel = math.clamp(x / SliderBg.AbsoluteSize.X, 0, 1)
+    TWEEN_SPEED = math.floor(MIN_SPEED + (MAX_SPEED - MIN_SPEED) * rel)
+    SliderFill.Size = UDim2.new(rel, 0, 1, 0)
+    SpeedLabel.Text = "Speed: " .. TWEEN_SPEED
+end
+
+SliderBtn.MouseButton1Down:Connect(function()
+    dragging = true
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        setSpeed(input.Position.X - SliderBg.AbsolutePosition.X)
+    end
+end)
+
+-- touch support
+SliderBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+    end
+end)
+
+local ScanBtn = makeButton("Scan Gift Boxes", 64, Color3.fromRGB(45, 45, 55))
+local TweenBtn = makeButton("Tween to Next Gift", 102, Color3.fromRGB(180, 30, 40))
+local AutoBtn = makeButton("Auto Chain: OFF", 140, Color3.fromRGB(35, 35, 42))
+local StopBtn = makeButton("Stop", 178, Color3.fromRGB(60, 25, 30))
+
+local function updateStatus()
+    StatusLabel.Text = string.format("Ready • %d boxes • idx %d", #giftList, currentIndex)
+end
+
+ScanBtn.MouseButton1Click:Connect(function()
+    collectGifts()
+    updateStatus()
+end)
+
+TweenBtn.MouseButton1Click:Connect(function()
+    if isTweening then return end
+    task.spawn(goToNext)
+    updateStatus()
+end)
+
+AutoBtn.MouseButton1Click:Connect(function()
+    autoMode = not autoMode
+    AutoBtn.Text = autoMode and "Auto Chain: ON" or "Auto Chain: OFF"
+    AutoBtn.BackgroundColor3 = autoMode and Color3.fromRGB(30, 120, 50) or Color3.fromRGB(35, 35, 42)
+
+    if autoMode then
+        stopFlag = false
+        if not isTweening then
+            task.spawn(goToNext)
+        end
+    else
+        stopFlag = true
+        if currentTween then
+            currentTween:Cancel()
+        end
+    end
+    updateStatus()
+end)
+
+StopBtn.MouseButton1Click:Connect(function()
+    stopFlag = true
+    autoMode = false
+    AutoBtn.Text = "Auto Chain: OFF"
+    AutoBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 42)
+    if currentTween then
+        currentTween:Cancel()
+    end
+    isTweening = false
+    updateStatus()
+end)
+
+task.defer(function()
+    collectGifts()
+    updateStatus()
+end)
+
+print("[GiftTween] Loaded — folder:", FOLDER_NAME)
